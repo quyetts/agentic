@@ -1,28 +1,22 @@
 from dotenv import load_dotenv
 import os
 
-from openai import OpenAI
-from dotenv import load_dotenv
 import json
 from pydantic import BaseModel
-from typing import List
+from ollama import Client
 
 load_dotenv()
 
-assert os.getenv("OPENAI_API_KEY"), "Missing API key"
-print("Environment ready")
+OLLAMA_MODEL = os.getenv("OLLAMA_MODEL", "llama3.1")
+client = Client(host=os.getenv("OLLAMA_HOST", "http://localhost:11434"))
 
-from openai import OpenAI
-
-client = OpenAI()
-
-def ask_llm(prompt: str, model: str = "gpt-4o-mini"):
-    response = client.chat.completions.create(
+def ask_llm(prompt: str, model: str = OLLAMA_MODEL):
+    response = client.chat(
         model=model,
         messages=[{"role": "user", "content": prompt}],
-        temperature=0.3
+        options={"temperature": 0.3},
     )
-    return response.choices[0].message.content
+    return response.message.content
 
 
 # Test với câu hỏi về tài chính
@@ -50,7 +44,7 @@ def analyze_multistep(expense: str, income: int):
 
 
 # Test
-analyze_multistep("iPhone 15 giá 24tr, trả góp 12 tháng", 15_000_000)
+# analyze_multistep("iPhone 15 giá 24tr, trả góp 12 tháng", 15_000_000)
 
 # NÂNG CẤP #2: Self-Improvement qua Reflection
 def analyze_with_reflection(question: str, max_rounds: int = 2):
@@ -74,28 +68,28 @@ def analyze_with_reflection(question: str, max_rounds: int = 2):
 
 
 # Test
-analyze_with_reflection("Tôi 25 tuổi, lương 15tr. Nên tiết kiệm thế nào?")
+# analyze_with_reflection("Tôi 25 tuổi, lương 15tr. Nên tiết kiệm thế nào?")
 
 # Multiple Models - Different Perspectives
 def multi_agent_analysis(question: str):
     agents = {
-        "Practical": ("gpt-4o-mini", "practical advisor"),
-        "Strategic": ("gpt-4.1-mini", "long-term strategist"),
-        "Risk": ("gpt-4.1-mini", "risk manager"),
+        "Practical": "practical advisor",
+        "Strategic": "long-term strategist",
+        "Risk": "risk manager",
     }
 
     answers = {}
-    for name, (model, role) in agents.items():
+    for name, role in agents.items():
         prompt = f"As {role}, analyze: {question}"
-        answers[name] = ask_llm(prompt, model)
+        answers[name] = ask_llm(prompt)
 
     return answers
 
 
 # Test
-answers = multi_agent_analysis("28 tuổi, 25tr/tháng. Thuê nhà hay mua nhà?")
-for name, ans in answers.items():
-    print(f"\n{name}: {ans[:150]}...")
+# answers = multi_agent_analysis("28 tuổi, 25tr/tháng. Thuê nhà hay mua nhà?")
+# for name, ans in answers.items():
+#     print(f"\n{name}: {ans[:150]}...")
 
 
 # evaluate agent (LLM-as-a-evaluator) - judge pattern + structure output
@@ -116,19 +110,19 @@ Chọn best answer, explain why, give final advice.
 JSON format: {{"winner": "", "reasoning": "", "final_advice": ""}}
 """
 
-    completion = client.beta.chat.completions.parse(
-        model="gpt-4o-mini",
+    response = client.chat(
+        model=OLLAMA_MODEL,
         messages=[{"role": "user", "content": prompt}],
-        response_format=JudgeDecision,
+        format=JudgeDecision.model_json_schema(),
     )
 
-    return completion.choices[0].message.parsed
+    return JudgeDecision.model_validate_json(response.message.content)
 
 
 # Test
-decision = judge_answers("Thuê hay mua nhà?", answers)
-print(f"Winner: {decision.winner}")
-print(f"Advice: {decision.final_advice}")
+# decision = judge_answers("Thuê hay mua nhà?", answers)
+# print(f"Winner: {decision.winner}")
+# print(f"Advice: {decision.final_advice}")
 
 # read dataset
 import pandas as pd
@@ -233,7 +227,7 @@ def calculate_budget_status(category: str, year: int, month: int):
 
 
 # test
-calculate_budget_status("food", 2024, 11)
+# calculate_budget_status("food", 2024, 11)
 
 # get top expense (KRW)
 def get_top_expenses(category: str, year: int, month: int, top_n: int = 5):
@@ -257,7 +251,12 @@ EMAIL_FROM = os.getenv("EMAIL_FROM", "onboarding@resend.dev")
 EMAIL_TO = os.getenv("EMAIL_TO")
 
 
-def send_email(subject: str, message: str, priority: str = "normal"):
+def send_email(
+    subject: str,
+    message: str,
+    priority: str = "normal",
+    category: str | None = None,
+):
     if not RESEND_API_KEY or not EMAIL_TO:
         return {"status": "skipped", "reason": "resend not configured"}
 
@@ -268,11 +267,14 @@ def send_email(subject: str, message: str, priority: str = "normal"):
         "urgent": "Budget Exceeded",
     }
 
+    category_html = (
+        f"<p><strong>Category:</strong> {category}</p>" if category else ""
+    )
     payload = {
         "from": EMAIL_FROM,
         "to": [EMAIL_TO],
         "subject": priority_subjects.get(priority, subject),
-        "html": f"<p>{message}</p>",
+        "html": f"{category_html}<p>{message}</p>",
     }
 
     headers = {
@@ -338,6 +340,7 @@ tools = [
                 "properties": {
                     "subject": {"type": "string"},
                     "message": {"type": "string"},
+                    "category": {"type": "string"},
                     "priority": {
                         "type": "string",
                         "enum": ["low", "normal", "high", "urgent"],
@@ -369,22 +372,22 @@ def finance_agent(question: str, max_iter: int = 8):
     messages.append({"role": "user", "content": question})
 
     for _ in range(max_iter):
-        response = client.chat.completions.create(
-            model="gpt-4o-mini",
+        response = client.chat(
+            model=OLLAMA_MODEL,
             messages=messages,
             tools=tools,
         )
 
-        choice = response.choices[0]
+        message = response.message
 
-        if choice.finish_reason != "tool_calls":
-            return choice.message.content
+        if not message.tool_calls:
+            return message.content
 
-        messages.append(choice.message)
+        messages.append(message)
 
-        for call in choice.message.tool_calls:
+        for call in message.tool_calls:
             name = call.function.name
-            args = json.loads(call.function.arguments)
+            args = call.function.arguments
 
             print(f"{name}({args})")
             result = TOOL_MAP[name](**args)
@@ -392,7 +395,7 @@ def finance_agent(question: str, max_iter: int = 8):
             messages.append(
                 {
                     "role": "tool",
-                    "tool_call_id": call.id,
+                    "tool_name": name,
                     "content": json.dumps(result, ensure_ascii=False),
                 }
             )
@@ -400,9 +403,9 @@ def finance_agent(question: str, max_iter: int = 8):
     return "Agent stopped (max iterations)"
 
 # Test
-finance_agent(
-    "Phân tích other tháng 9 năm 2024. Nếu vượt 80% thì gửi email cảnh báo."
-)
+# finance_agent(
+#     "Phân tích other tháng 9 năm 2024. Nếu vượt 80% thì gửi email cảnh báo."
+# )
 
 # Evaluator (finance-aware)
 from pydantic import BaseModel
@@ -428,13 +431,13 @@ Return JSON with:
 - feedback
 """
 
-    completion = client.beta.chat.completions.parse(
-        model="gpt-4o-mini",
+    response = client.chat(
+        model=OLLAMA_MODEL,
         messages=[{"role": "user", "content": prompt}],
-        response_format=Evaluation,
+        format=Evaluation.model_json_schema(),
     )
 
-    return completion.choices[0].message.parsed
+    return Evaluation.model_validate_json(response.message.content)
 
 # retry loop (no hallucination)
 def finance_agent_retry(question: str, max_attempts: int = 3):
@@ -549,22 +552,22 @@ Your job is to:
     messages.append({"role": "user", "content": goal})
 
     for _ in range(max_iter):
-        response = client.chat.completions.create(
-            model="gpt-4o-mini",
+        response = client.chat(
+            model=OLLAMA_MODEL,
             messages=messages,
             tools=all_tools,
         )
 
-        choice = response.choices[0]
+        message = response.message
 
-        if choice.finish_reason != "tool_calls":
-            return choice.message.content
+        if not message.tool_calls:
+            return message.content
 
-        messages.append(choice.message)
+        messages.append(message)
 
-        for call in choice.message.tool_calls:
+        for call in message.tool_calls:
             name = call.function.name
-            args = json.loads(call.function.arguments)
+            args = call.function.arguments
 
             print(f" {name}({args})")
             result = all_tool_map[name](**args)
@@ -572,7 +575,7 @@ Your job is to:
             messages.append(
                 {
                     "role": "tool",
-                    "tool_call_id": call.id,
+                    "tool_name": name,
                     "content": json.dumps(result, ensure_ascii=False),
                 }
             )
@@ -580,7 +583,65 @@ Your job is to:
     return "Autonomous loop ended"
 
 # test
-report = autonomous_agent(
-    "Phân tích chi tiêu, tìm categories vượt budget, gửi email alerts"
+# report = autonomous_agent(
+#     "Phân tích chi tiêu, tìm categories vượt budget, gửi email alerts"
+# )
+# print(f"\n {report}")
+
+import gradio as gr
+
+
+def chatbot(message, history):
+    messages = []
+    for u, a in history:
+        messages.append({"role": "user", "content": u})
+        messages.append({"role": "assistant", "content": a})
+
+    messages.append({"role": "user", "content": message})
+
+    for _ in range(5):
+        response = client.chat(
+            model=OLLAMA_MODEL,
+            messages=messages,
+            tools=tools,
+        )
+
+        assistant_message = response.message
+
+        if not assistant_message.tool_calls:
+            return assistant_message.content
+
+        messages.append(assistant_message)
+
+        for call in assistant_message.tool_calls:
+            name = call.function.name
+            result = TOOL_MAP[name](**call.function.arguments)
+            messages.append(
+                {
+                    "role": "tool",
+                    "tool_name": name,
+                    "content": json.dumps(result, ensure_ascii=False),
+                }
+            )
+
+    return "Timeout"
+
+
+demo = gr.ChatInterface(
+    fn=chatbot,
+    title="💰 Personal Finance Agent (KRW)",
+    chatbot=gr.Chatbot(
+        label="Chatbot",
+        height=520,
+    ),
+    textbox=gr.Textbox(
+        placeholder="Nhập câu hỏi về chi tiêu...",
+    ),
+    examples=[
+        "Food tháng 9 năm 2024 chi bao nhiêu?",
+        "Category nào vượt budget tháng 9 năm 2024?",
+        "Gửi email cảnh báo nếu có category vượt budget",
+    ],
 )
-print(f"\n {report}")
+
+demo.launch()

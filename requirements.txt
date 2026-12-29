@@ -1,0 +1,7 @@
+ollama
+python-dotenv
+pandas
+openpyxl
+pydantic
+requests
+gradio
