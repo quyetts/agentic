@@ -170,12 +170,12 @@ import re
 
 df["expense_category"] = "other"
 
-rent = ["김사목", "NGUYEN NGO", "허길행"]
-utilities = ["한전"]
+rent = ["Kim Sa-mok", "NGUYEN NGO", "Heo Gil-haeng"]
+utilities = ["KEPCO"]  # Korea Electric Power Corporation
 phone = ["LGU+", "KT"]
-donation = ["후원", "기부"]
-food_keys = ["순대국", "요기요", "KFC", "칼국수", "해장국", "치킨"]
-cafe_keys = ["스타벅스", "투썸", "공차", "팔공티", "카페", "커피"]
+donation = ["Sponsorship", "Donation"]
+food_keys = ["Sundae Soup", "Yogiyo", "KFC", "Kalguksu", "Hangover Soup", "Chicken"]
+cafe_keys = ["Starbucks", "Twosome", "Gong Cha", "Palgong Tea", "Cafe", "Coffee"]
 
 df.loc[df["name"].str.contains("|".join(rent), na=False), "expense_category"] = "rent"
 df.loc[df["name"].str.contains("|".join(utilities), na=False), "expense_category"] = "utilities"
@@ -186,8 +186,8 @@ df.loc[df["name"].str.contains("|".join(cafe_keys), na=False), "expense_category
 
 # payment method
 df["payment_method"] = "unknown"
-df.loc[df["raw_category"].str.contains("현금", na=False), "payment_method"] = "cash"
-df.loc[df["raw_category"].str.contains("체크카드", na=False), "payment_method"] = "debit_card"
+df.loc[df["raw_category"].str.contains("Cash", case=False, na=False), "payment_method"] = "cash"
+df.loc[df["raw_category"].str.contains("Debit Card", case=False, na=False), "payment_method"] = "debit_card"
 
 # merchant type
 df["merchant_type"] = "other"
